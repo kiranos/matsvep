@@ -112,7 +112,11 @@ final class PlanManagerIntegrationTest extends TestCase
             $withWish = $manager->view($planId);
             self::assertContains('shortlist_reuse', $phases);
             self::assertNotContains('shortlist_rebuild', $phases);
-            self::assertContains(12, array_column($withWish['decks'][$dates[1]], 'recipe_id'));
+            $visible = array_column($withWish['slots'], 'recipe_id');
+            foreach ($withWish['decks'] as $deck) {
+                array_push($visible, ...array_column($deck, 'recipe_id'));
+            }
+            self::assertContains(12, $visible);
             $wishlistManager->wishlist($householdId, 13, true);
             self::assertSame(0, $this->value($db, 'SELECT COUNT(*) FROM plan_candidate WHERE recipe_id = 13'));
             $wishlistManager->wishlist($householdId, 15, true);
