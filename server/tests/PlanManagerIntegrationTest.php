@@ -65,11 +65,11 @@ final class PlanManagerIntegrationTest extends TestCase
             $engineConfig = EngineConfig::fromDatabase($db);
             $repository = new PlanCandidateRepository($db, $engineConfig);
             $loaded = $repository->load($householdId, new \DateTimeImmutable('2026-11-22'), false);
-            /** @param list<PlanCandidate> $candidates
-             *  @return list<int>
-             */
             $firstIngredients = static function (array $candidates): array {
                 foreach ($candidates as $candidate) {
+                    if (!$candidate instanceof PlanCandidate) {
+                        throw new RuntimeException('Invalid planning candidate.');
+                    }
                     if ($candidate->id === 1) {
                         return $candidate->mainIngredientIds;
                     }
