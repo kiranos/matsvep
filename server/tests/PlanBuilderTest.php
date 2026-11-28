@@ -92,6 +92,20 @@ final class PlanBuilderTest extends TestCase
         }
     }
 
+    public function testRequestedDeckDatesLeaveThePlanUnchanged(): void
+    {
+        $builder = new PlanBuilder($this->config());
+        $week = $this->week();
+        $full = $builder->build($week, $this->recipes(), 0.7, 'selected-decks');
+        $date = $week[1]['date'];
+        $one = $builder->build($week, $this->recipes(), 0.7, 'selected-decks', deckDates: [$date]);
+        self::assertSame($full['slots'], $one['slots']);
+        self::assertSame([$date => $full['decks'][$date]], $one['decks']);
+        $none = $builder->build($week, $this->recipes(), 0.7, 'selected-decks', deckDates: []);
+        self::assertSame($full['slots'], $none['slots']);
+        self::assertSame([], $none['decks']);
+    }
+
     public function testSplitWeekQuotaSubtractsEarlierFavourites(): void
     {
         $builder = new PlanBuilder($this->config());

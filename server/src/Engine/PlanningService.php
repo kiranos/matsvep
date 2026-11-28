@@ -62,7 +62,7 @@ final class PlanningService
             $context['day_count']
         );
         try {
-            $result = $this->manager->prepare($householdId, $input['week_start'], $input['part'], $dates);
+            $result = $this->manager->prepare($householdId, $input['week_start'], $input['part'], $dates, false);
         } catch (InvalidArgumentException $error) {
             throw new ApiError(422, 'validation_failed');
         }
@@ -104,7 +104,7 @@ final class PlanningService
             throw new ApiError(404, 'not_found');
         }
         $offset = $this->cursor($cursor);
-        $result = $this->manager->view($planId);
+        $result = $this->manager->view($planId, [$date]);
         $cards = $result['decks'][$date] ?? [];
         $pageSize = $this->config->integer('deck.size');
         $page = array_slice($cards, $offset, $pageSize);
@@ -156,10 +156,10 @@ final class PlanningService
         }
         try {
             $result = match ($action) {
-                'choose' => $this->manager->choose($planId, $version, (string) $date, (int) $recipeId),
-                'replace' => $this->manager->replace($planId, $version, (string) $date, (int) $recipeId),
-                'autofill' => $this->manager->autofill($planId, $version),
-                'shuffle' => $this->manager->shuffle($planId, $version),
+                'choose' => $this->manager->choose($planId, $version, (string) $date, (int) $recipeId, false),
+                'replace' => $this->manager->replace($planId, $version, (string) $date, (int) $recipeId, false),
+                'autofill' => $this->manager->autofill($planId, $version, false),
+                'shuffle' => $this->manager->shuffle($planId, $version, false),
                 default => throw new InvalidArgumentException('Unknown planning action.'),
             };
         } catch (PlanVersionConflict $error) {
