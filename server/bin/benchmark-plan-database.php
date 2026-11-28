@@ -107,7 +107,7 @@ function explainIngredientLookup(PDO $db): array
             'type' => DbValue::text($row['type'] ?? null),
             'key' => ($row['key'] ?? null) === null ? null : DbValue::text($row['key']),
             'rows' => DbValue::integer($row['rows'] ?? null),
-            'extra' => DbValue::text($row['Extra'] ?? null),
+            'extra' => ($row['Extra'] ?? null) === null ? '' : DbValue::text($row['Extra']),
         ];
     }
     return $plan;
@@ -129,7 +129,7 @@ function explainCachedIngredientLookup(PDO $db): array
             'type' => DbValue::text($row['type'] ?? null),
             'key' => ($row['key'] ?? null) === null ? null : DbValue::text($row['key']),
             'rows' => DbValue::integer($row['rows'] ?? null),
-            'extra' => DbValue::text($row['Extra'] ?? null),
+            'extra' => ($row['Extra'] ?? null) === null ? '' : DbValue::text($row['Extra']),
         ];
     }
     return $plan;
