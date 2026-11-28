@@ -72,6 +72,13 @@ final class RecipeProcessorIntegrationTest extends TestCase
             self::assertSame(0, (int) $this->scalar($db, 'SELECT COUNT(*) FROM ingredient'));
 
             $firstRun = $processor->run();
+            self::assertSame(2, $firstRun['main_ingredients_cached']);
+            self::assertSame(2, (int) $this->scalar($db, 'SELECT COUNT(*) FROM recipe_main_ingredient'));
+            $db->prepare('UPDATE recipe_ingredient SET is_main = is_main WHERE recipe_id = ? AND position = 1')
+                ->execute([$first]);
+            $cached = $db->prepare('SELECT COUNT(*) FROM recipe_main_ingredient WHERE recipe_id = ?');
+            $cached->execute([$first]);
+            self::assertSame(0, (int) $cached->fetchColumn());
             $before = $firstRun['time_coverage_before'] ?? null;
             $after = $firstRun['time_coverage_after'] ?? null;
             self::assertIsArray($before);

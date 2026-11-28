@@ -39,6 +39,17 @@ final class PlanCandidateRepository
         $planJoin = $planId === null ? '' : ' JOIN plan_candidate pc ON pc.plan_id = ? AND pc.recipe_id = r.id ';
         $shortlistClause = $shortlistIds === null ? '' : ' AND r.id IN ('
             . implode(',', array_fill(0, count($shortlistIds), '?')) . ')';
+        $cookedQuery = $this->db->prepare('SELECT 1 FROM household_recipe '
+            . 'WHERE household_id = ? AND last_cooked_at IS NOT NULL LIMIT 1');
+        $cookedQuery->execute([$householdId]);
+        $hasCooked = $cookedQuery->fetchColumn() !== false;
+        $cooldownClause = $hasCooked ? 'AND NOT EXISTS (SELECT 1 FROM household_recipe cooked '
+            . 'JOIN recipe cooked_recipe ON cooked_recipe.id = cooked.recipe_id '
+            . 'WHERE cooked.household_id = ? AND cooked.last_cooked_at IS NOT NULL '
+            . 'AND (cooked.recipe_id = r.id OR (r.dish_group_id IS NOT NULL '
+            . 'AND cooked_recipe.dish_group_id = r.dish_group_id)) '
+            . 'AND DATEDIFF(?, cooked.last_cooked_at) < CASE '
+            . 'WHEN cooked.rating = 5 THEN ? WHEN cooked.rating = 3 THEN ? ELSE ? END)' : '';
         $query = $this->db->prepare(
             'SELECT r.id, COALESCE(r.dish_group_id, -r.id) AS group_id, r.total_time_min, '
             . 'r.leftover_score, r.festive_score, r.effort, r.main_protein, r.cuisine, r.carb_base, '
@@ -50,13 +61,7 @@ final class PlanCandidateRepository
             . "AND (hr.status IS NULL OR hr.status = 'library') "
             . 'AND (hr.rating IS NULL OR hr.rating > ?) '
             . 'AND (? = FALSE OR r.is_vegetarian IS NULL OR r.is_vegetarian = FALSE) '
-            . 'AND NOT EXISTS (SELECT 1 FROM household_recipe cooked '
-            . 'JOIN recipe cooked_recipe ON cooked_recipe.id = cooked.recipe_id '
-            . 'WHERE cooked.household_id = ? AND cooked.last_cooked_at IS NOT NULL '
-            . 'AND (cooked.recipe_id = r.id OR (r.dish_group_id IS NOT NULL '
-            . 'AND cooked_recipe.dish_group_id = r.dish_group_id)) '
-            . 'AND DATEDIFF(?, cooked.last_cooked_at) < CASE '
-            . 'WHEN cooked.rating = 5 THEN ? WHEN cooked.rating = 3 THEN ? ELSE ? END))'
+            . $cooldownClause . ')'
             . $includeClause . ')' . $shortlistClause . ' '
             . 'ORDER BY r.id'
         );
@@ -64,12 +69,13 @@ final class PlanCandidateRepository
             $householdId,
             $this->config->integer('filter.hide_at_or_below'),
             $blockVegetarian ? 1 : 0,
+        ], $hasCooked ? [
             $householdId,
             $date,
             $this->config->integer('cooldown.days.5'),
             $this->config->integer('cooldown.days.3'),
             $this->config->integer('cooldown.days.4'),
-        ], $alwaysInclude, $shortlistIds ?? []));
+        ] : [], $alwaysInclude, $shortlistIds ?? []));
         /** @var array<int, array<string, int|float|string|null>> $rows */
         $rows = [];
         foreach ($this->rows($query) as $row) {
@@ -210,28 +216,36 @@ final class PlanCandidateRepository
      */
     private function ingredients(array $rows, bool $shortlist): array
     {
-        $where = $shortlist ? ' AND ri.recipe_id IN (' . implode(',', array_fill(0, count($rows), '?')) . ')' : '';
-        $join = $shortlist ? '' : ' JOIN recipe r ON r.id = ri.recipe_id '
+        $where = $shortlist ? ' WHERE m.recipe_id IN (' . implode(',', array_fill(0, count($rows), '?')) . ')' : '';
+        $join = $shortlist ? '' : ' JOIN recipe r ON r.id = m.recipe_id '
             . 'AND r.active = TRUE AND r.is_dinner_candidate = TRUE ';
-        $query = $this->db->prepare('SELECT ri.recipe_id, ri.ingredient_id FROM recipe_ingredient ri '
-            . $join . 'WHERE ri.is_main = TRUE AND ri.ingredient_id IS NOT NULL'
-            . $where . ' ORDER BY ri.recipe_id, ri.position');
+        $query = $this->db->prepare('SELECT m.recipe_id, m.ingredients_by_position FROM recipe_main_ingredient m '
+            . $join . $where . ' ORDER BY m.recipe_id');
         $query->execute($shortlist ? array_keys($rows) : []);
         $ingredients = [];
         foreach ($this->rows($query) as $row) {
             $id = (int) $row['recipe_id'];
-            if (isset($rows[$id])) {
-                $ingredients[$id][] = (int) $row['ingredient_id'];
+            if (isset($rows[$id]) && is_string($row['ingredients_by_position'])) {
+                $positions = json_decode($row['ingredients_by_position'], true, 512, JSON_THROW_ON_ERROR);
+                if (!is_array($positions)) {
+                    throw new RuntimeException('Invalid main ingredient cache.');
+                }
+                ksort($positions, SORT_NUMERIC);
+                $ingredients[$id] = array_map(static function (mixed $value): int {
+                    if (!is_int($value)) {
+                        throw new RuntimeException('Invalid main ingredient ID.');
+                    }
+                    return $value;
+                }, array_values($positions));
             }
         }
-        if (!$shortlist) {
-            $extras = array_keys(array_filter($rows, static fn (array $row): bool =>
-                !(bool) $row['active'] || !(bool) $row['is_dinner_candidate']));
-            if ($extras !== []) {
+        $missing = array_diff_key($rows, $ingredients);
+        if ($missing !== []) {
+            foreach (array_chunk(array_keys($missing), 500) as $ids) {
                 $query = $this->db->prepare('SELECT recipe_id, ingredient_id FROM recipe_ingredient '
                     . 'WHERE is_main = TRUE AND ingredient_id IS NOT NULL AND recipe_id IN ('
-                    . implode(',', array_fill(0, count($extras), '?')) . ') ORDER BY recipe_id, position');
-                $query->execute($extras);
+                    . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY recipe_id, position');
+                $query->execute($ids);
                 foreach ($this->rows($query) as $row) {
                     $ingredients[(int) $row['recipe_id']][] = (int) $row['ingredient_id'];
                 }

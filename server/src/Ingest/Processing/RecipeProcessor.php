@@ -61,6 +61,7 @@ final class RecipeProcessor
         $dinnerBefore = $dinnerAudit->candidates();
         $deriver = new FeatureDeriver($this->db, $this->seedDirectory);
         $derived = $deriver->run();
+        $mainIngredientsCached = (new MainIngredientCache($this->db))->rebuild();
         $featuresAfter = $this->featureCounts();
         $dinnerChanges = $dinnerAudit->build($dinnerBefore, $dinnerAudit->candidates());
         $this->saveJson('ingredient-report.json', (new IngredientReport($this->db))->build());
@@ -76,6 +77,7 @@ final class RecipeProcessor
             'seeded_feature_keywords' => $keywords,
             'normalisation' => $normalised,
             'derived_recipes' => $derived,
+            'main_ingredients_cached' => $mainIngredientsCached,
             'time_estimates_changed' => $deriver->changedTimeEstimates(),
             'deduplication' => $duplicates + ['group_memberships_assigned' => $grouped],
             'time_coverage_before' => $before,
