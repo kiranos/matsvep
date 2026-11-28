@@ -90,6 +90,28 @@ function insertRows(PDO $db, string $table, array $columns, array $rows): void
     $db->prepare($sql)->execute($values);
 }
 
+/** @return list<array{table: string, type: string, key: ?string, rows: int, extra: string}> */
+function explainIngredientLookup(PDO $db): array
+{
+    $query = $db->query('EXPLAIN SELECT ri.recipe_id, ri.ingredient_id FROM recipe_ingredient ri '
+        . 'JOIN recipe r ON r.id = ri.recipe_id AND r.active = TRUE AND r.is_dinner_candidate = TRUE '
+        . 'WHERE ri.is_main = TRUE AND ri.ingredient_id IS NOT NULL ORDER BY ri.recipe_id, ri.position');
+    if ($query === false) {
+        throw new RuntimeException('Cannot explain the ingredient lookup.');
+    }
+    $plan = [];
+    while (($row = $query->fetch(PDO::FETCH_ASSOC)) !== false) {
+        $plan[] = [
+            'table' => (string) $row['table'],
+            'type' => (string) $row['type'],
+            'key' => $row['key'] === null ? null : (string) $row['key'],
+            'rows' => (int) $row['rows'],
+            'extra' => (string) $row['Extra'],
+        ];
+    }
+    return $plan;
+}
+
 $arguments = $_SERVER['argv'] ?? [];
 if (!is_array($arguments)) {
     throw new RuntimeException('Invalid command arguments.');
@@ -98,6 +120,7 @@ $phaseTimes = [];
 $count = 16365;
 $recipeCount = 37600;
 $rated = 100;
+$ingredientRowsPerRecipe = 13;
 $readonly = false;
 $apiMode = false;
 $householdId = null;
@@ -208,8 +231,9 @@ try {
                 ['chicken', 'fish', 'vegetarian', 'beef'][$id % 4],
                 ['italian', 'swedish', 'indian'][$id % 3],
                 ['pasta', 'rice', 'potato'][$id % 3], $id % 4 === 2 ? 1 : 0];
-            for ($position = 1; $position <= 2; $position++) {
-                $ingredients[] = [$id, $position, 'benchmark ingredient', ($id + $position) % 24 + 1, 1];
+            for ($position = 1; $position <= $ingredientRowsPerRecipe; $position++) {
+                $ingredients[] = [$id, $position, 'benchmark ingredient', ($id + $position) % 24 + 1,
+                    $position <= 3 ? 1 : 0];
             }
             $tags[] = [$id, 'benchmark_tag'];
         }
@@ -225,6 +249,13 @@ try {
     for ($id = 1; $id <= $rated; $id++) {
         $rating->execute([$householdId, $id]);
     }
+    $db->exec('ALTER TABLE recipe_ingredient ALTER INDEX ix_recipe_ingredient_main_lookup INVISIBLE');
+    try {
+        $ingredientExplainBefore = explainIngredientLookup($db);
+    } finally {
+        $db->exec('ALTER TABLE recipe_ingredient ALTER INDEX ix_recipe_ingredient_main_lookup VISIBLE');
+    }
+    $ingredientExplainAfter = explainIngredientLookup($db);
     $config = EngineConfig::fromDatabase($db);
     $db->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PlanningBenchmarkStatement::class]);
     if ($apiMode) {
@@ -363,12 +394,15 @@ try {
         foreach ($sampleTimes as $name => $times) {
             $p95[$name] = percentile($times, 0.95);
         }
-        $targetMet = $p95['full_plan'] < 1000;
+        $targetMet = $p95['full_plan'] < 500;
         foreach (['deck_fetch', 'deck_after_rating', 'deck_stable', 'deck_after_pick', 'choose', 'replace'] as $name) {
             $targetMet = $targetMet && $p95[$name] < 100;
         }
         echo json_encode(
             ['recipe_count' => $recipeCount, 'candidate_count' => $count, 'rated_count' => $rated,
+            'ingredient_rows_per_recipe' => $ingredientRowsPerRecipe,
+            'ingredient_explain_before' => $ingredientExplainBefore,
+            'ingredient_explain_after' => $ingredientExplainAfter,
             'database' => 'throwaway_mysql', 'api_full_plan' => $full, 'api_deck_fetch' => $deckFetch,
             'api_rating_update' => $ratingUpdate, 'api_deck_after_rating' => $deckAfterRating,
             'api_deck_stable_p95_ms' => $deckP95,
@@ -406,12 +440,15 @@ try {
         'recipe_count' => $recipeCount,
         'candidate_count' => $count,
         'rated_count' => $rated,
+        'ingredient_rows_per_recipe' => $ingredientRowsPerRecipe,
+        'ingredient_explain_before' => $ingredientExplainBefore,
+        'ingredient_explain_after' => $ingredientExplainAfter,
         'database' => 'throwaway_mysql',
         'full_plan' => $full,
         'rerank_after_pick' => $rerank,
         'rerank_target_met' => $rerank['total_ms'] < 100,
     ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
-    if ($full['total_ms'] >= 1000 || $rerank['total_ms'] >= 100) {
+    if ($full['total_ms'] >= 500 || $rerank['total_ms'] >= 100) {
         throw new RuntimeException('Production-scale planning target was missed.');
     }
 } finally {
