@@ -9,6 +9,7 @@ use Matsvep\Api\DbValue;
 use Matsvep\Engine\EngineConfig;
 use Matsvep\Engine\PlanManager;
 use Matsvep\Engine\ReadOnlyPlanBenchmark;
+use Matsvep\Ingest\Processing\MainIngredientCache;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -98,6 +99,28 @@ function explainIngredientLookup(PDO $db): array
         . 'WHERE ri.is_main = TRUE AND ri.ingredient_id IS NOT NULL ORDER BY ri.recipe_id, ri.position');
     if ($query === false) {
         throw new RuntimeException('Cannot explain the ingredient lookup.');
+    }
+    $plan = [];
+    while (($row = $query->fetch(PDO::FETCH_ASSOC)) !== false) {
+        $plan[] = [
+            'table' => DbValue::text($row['table'] ?? null),
+            'type' => DbValue::text($row['type'] ?? null),
+            'key' => ($row['key'] ?? null) === null ? null : DbValue::text($row['key']),
+            'rows' => DbValue::integer($row['rows'] ?? null),
+            'extra' => DbValue::text($row['Extra'] ?? null),
+        ];
+    }
+    return $plan;
+}
+
+/** @return list<array{table: string, type: string, key: ?string, rows: int, extra: string}> */
+function explainCachedIngredientLookup(PDO $db): array
+{
+    $query = $db->query('EXPLAIN SELECT m.recipe_id, m.ingredients_by_position '
+        . 'FROM recipe_main_ingredient m JOIN recipe r ON r.id = m.recipe_id '
+        . 'AND r.active = TRUE AND r.is_dinner_candidate = TRUE ORDER BY m.recipe_id');
+    if ($query === false) {
+        throw new RuntimeException('Cannot explain the cached ingredient lookup.');
     }
     $plan = [];
     while (($row = $query->fetch(PDO::FETCH_ASSOC)) !== false) {
@@ -256,6 +279,8 @@ try {
         $db->exec('ALTER TABLE recipe_ingredient ALTER INDEX ix_recipe_ingredient_main_lookup VISIBLE');
     }
     $ingredientExplainAfter = explainIngredientLookup($db);
+    $mainIngredientCacheRows = (new MainIngredientCache($db))->rebuild();
+    $ingredientExplainCached = explainCachedIngredientLookup($db);
     $config = EngineConfig::fromDatabase($db);
     $db->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PlanningBenchmarkStatement::class]);
     if ($apiMode) {
@@ -403,6 +428,8 @@ try {
             'ingredient_rows_per_recipe' => $ingredientRowsPerRecipe,
             'ingredient_explain_before' => $ingredientExplainBefore,
             'ingredient_explain_after' => $ingredientExplainAfter,
+            'ingredient_explain_cached' => $ingredientExplainCached,
+            'main_ingredient_cache_rows' => $mainIngredientCacheRows,
             'database' => 'throwaway_mysql', 'api_full_plan' => $full, 'api_deck_fetch' => $deckFetch,
             'api_rating_update' => $ratingUpdate, 'api_deck_after_rating' => $deckAfterRating,
             'api_deck_stable_p95_ms' => $deckP95,
@@ -443,6 +470,8 @@ try {
         'ingredient_rows_per_recipe' => $ingredientRowsPerRecipe,
         'ingredient_explain_before' => $ingredientExplainBefore,
         'ingredient_explain_after' => $ingredientExplainAfter,
+        'ingredient_explain_cached' => $ingredientExplainCached,
+        'main_ingredient_cache_rows' => $mainIngredientCacheRows,
         'database' => 'throwaway_mysql',
         'full_plan' => $full,
         'rerank_after_pick' => $rerank,
