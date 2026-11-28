@@ -60,6 +60,7 @@ final class PlanBuilder
      * @param list<array{recipe_id: int, from_date: string}> $carryovers
      * @param list<array{date: string, recipe_id: int, kind: string}> $earlierWeek
      * @param list<array{date: string, recipe_id: int}> $recentHistory
+     * @param list<string>|null $deckDates Dates requiring a deck; null builds every deck.
      * @return array{slots: array<string, array{recipe_id: int, kind: string, score: float, explanation: array<string, mixed>}>, decks: array<string, list<array{recipe_id: int, kind: string, score: float, explanation: array<string, mixed>}>>}
      */
     public function build(
@@ -73,6 +74,7 @@ final class PlanBuilder
         bool $blockVegetarian = false,
         ?int $weekDayCount = null,
         array $recentHistory = [],
+        ?array $deckDates = null,
     ): array {
         $this->kindCache = [];
         $this->recentCache = [];
@@ -254,7 +256,7 @@ final class PlanBuilder
         $phaseStarted = hrtime(true);
         foreach ($days as $day) {
             $date = $day['date'];
-            if (isset($fixed[$date])) {
+            if (isset($fixed[$date]) || ($deckDates !== null && !in_array($date, $deckDates, true))) {
                 continue;
             }
             $otherGroups = [];

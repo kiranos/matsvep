@@ -35,13 +35,13 @@ final class PlanManager
     /** @param list<string> $dates
      *  @return PlanResult
      */
-    public function prepare(int $householdId, string $weekStart, int $part, array $dates): array
+    public function prepare(int $householdId, string $weekStart, int $part, array $dates, bool $includeDecks = true): array
     {
         if ($part < 1 || $part > 2 || $dates === [] || count(array_unique($dates)) !== count($dates)) {
             throw new InvalidArgumentException('Invalid planning days.');
         }
         $writeStarted = 0;
-        $plan = WriteTransaction::run($this->db, function () use ($householdId, $weekStart, $part, $dates, &$writeStarted): array {
+        $plan = WriteTransaction::run($this->db, function () use ($householdId, $weekStart, $part, $dates, $includeDecks, &$writeStarted): array {
             $query = $this->db->prepare('SELECT id FROM plan WHERE household_id = ? AND week_start = ? AND part = ? FOR UPDATE');
             $query->execute([$householdId, $weekStart, $part]);
             $planId = $query->fetchColumn();
@@ -58,7 +58,7 @@ final class PlanManager
             $state = $this->loadState(self::integer($planId));
             $this->observe('load_state', $started);
             $started = hrtime(true);
-            $result = $this->build($state);
+            $result = $this->build($state, $includeDecks ? null : []);
             $this->observe('build', $started);
             $writeStarted = (int) hrtime(true);
             if ($state['slots'] === []) {
@@ -77,44 +77,45 @@ final class PlanManager
     }
 
     /** @return PlanResult */
-    public function choose(int $planId, int $expectedVersion, string $date, int $recipeId): array
+    public function choose(int $planId, int $expectedVersion, string $date, int $recipeId, bool $includeDecks = true): array
     {
-        return $this->change('choose', $planId, $expectedVersion, $date, $recipeId);
+        return $this->change('choose', $planId, $expectedVersion, $date, $recipeId, $includeDecks);
     }
 
     /** @return PlanResult */
-    public function replace(int $planId, int $expectedVersion, string $date, int $recipeId): array
+    public function replace(int $planId, int $expectedVersion, string $date, int $recipeId, bool $includeDecks = true): array
     {
-        return $this->change('replace', $planId, $expectedVersion, $date, $recipeId);
+        return $this->change('replace', $planId, $expectedVersion, $date, $recipeId, $includeDecks);
     }
 
     /** @return PlanResult */
-    public function autofill(int $planId, int $expectedVersion): array
+    public function autofill(int $planId, int $expectedVersion, bool $includeDecks = true): array
     {
-        return $this->change('autofill', $planId, $expectedVersion);
+        return $this->change('autofill', $planId, $expectedVersion, null, null, $includeDecks);
     }
 
     /** @return PlanResult */
-    public function shuffle(int $planId, int $expectedVersion): array
+    public function shuffle(int $planId, int $expectedVersion, bool $includeDecks = true): array
     {
-        return $this->change('shuffle', $planId, $expectedVersion);
+        return $this->change('shuffle', $planId, $expectedVersion, null, null, $includeDecks);
     }
 
-    /** @return PlanResult */
-    public function view(int $planId): array
+    /** @param list<string>|null $deckDates
+     *  @return PlanResult */
+    public function view(int $planId, ?array $deckDates = null): array
     {
-        return WriteTransaction::run($this->db, function () use ($planId): array {
+        return WriteTransaction::run($this->db, function () use ($planId, $deckDates): array {
             $state = $this->loadState($planId);
             return ['plan_id' => $planId, 'version' => self::intField($state['plan'], 'version')]
-                + $this->build($state);
+                + $this->build($state, $deckDates);
         });
     }
 
     /** @return PlanResult */
-    private function change(string $action, int $planId, int $expectedVersion, ?string $date = null, ?int $recipeId = null): array
+    private function change(string $action, int $planId, int $expectedVersion, ?string $date = null, ?int $recipeId = null, bool $includeDecks = true): array
     {
         $writeStarted = 0;
-        $changed = WriteTransaction::run($this->db, function () use ($action, $planId, $expectedVersion, $date, $recipeId, &$writeStarted): array {
+        $changed = WriteTransaction::run($this->db, function () use ($action, $planId, $expectedVersion, $date, $recipeId, $includeDecks, &$writeStarted): array {
             $started = hrtime(true);
             $state = $this->loadState($planId, ($action === 'choose' || $action === 'replace') ? $recipeId : null);
             $this->observe('load_state', $started);
@@ -179,7 +180,7 @@ final class PlanManager
             }
             $state['fixed'] = $fixed;
             $started = hrtime(true);
-            $result = $this->build($state);
+            $result = $this->build($state, $includeDecks ? null : []);
             $this->observe('build', $started);
             $writeStarted = (int) hrtime(true);
             $chosenDates = [];
@@ -368,9 +369,10 @@ final class PlanManager
     }
 
     /** @param array{plan: array<string, int|float|string|null>, days: list<array{date: string, profile: string}>, recipes: list<PlanCandidate>, share: float, seed: string, fixed: array<string, int>, carryovers: list<array{recipe_id: int, from_date: string}>, earlier: list<array{date: string, recipe_id: int, kind: string}>, history: list<array{date: string, recipe_id: int}>, block_vegetarian: bool} $state
+     *  @param list<string>|null $deckDates
      *  @return array{slots: array<string, array{recipe_id: int, kind: string, score: float, explanation: array<string, mixed>}>, decks: array<string, list<array{recipe_id: int, kind: string, score: float, explanation: array<string, mixed>}>>}
      */
-    private function build(array $state): array
+    private function build(array $state, ?array $deckDates = null): array
     {
         $setting = $this->settings(self::intField($state['plan'], 'household_id'))['plan_days'] ?? null;
         if ($setting !== null && !in_array($setting, ['all_seven', 'sunday_thursday'], true)) {
@@ -388,7 +390,8 @@ final class PlanManager
             $state['earlier'],
             $state['block_vegetarian'],
             $weekDays,
-            $state['history']
+            $state['history'],
+            $deckDates
         );
     }
 
