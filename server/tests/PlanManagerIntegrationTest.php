@@ -79,12 +79,16 @@ final class PlanManagerIntegrationTest extends TestCase
             self::assertSame([1, 2], $firstIngredients($loaded));
             (new MainIngredientCache($db))->rebuild();
             self::assertSame([1, 2], $firstIngredients($repository->load(
-                $householdId, new \DateTimeImmutable('2026-11-22'), false
+                $householdId,
+                new \DateTimeImmutable('2026-11-22'),
+                false
             )));
             $db->prepare('UPDATE recipe_ingredient SET ingredient_id = 1 WHERE recipe_id = 1 AND position = 2')
                 ->execute();
             self::assertSame([1, 1], $firstIngredients($repository->load(
-                $householdId, new \DateTimeImmutable('2026-11-22'), false
+                $householdId,
+                new \DateTimeImmutable('2026-11-22'),
+                false
             )));
             $candidateIds = array_map(
                 static fn ($candidate): int => $candidate->id,
