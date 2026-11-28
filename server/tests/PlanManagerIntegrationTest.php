@@ -8,9 +8,11 @@ use Matsvep\Database\MigrationRunner;
 use Matsvep\Engine\EngineConfig;
 use Matsvep\Engine\HouseholdRecipeManager;
 use Matsvep\Engine\Learner;
+use Matsvep\Engine\PlanCandidate;
 use Matsvep\Engine\PlanCandidateRepository;
 use Matsvep\Engine\PlanManager;
 use Matsvep\Engine\PlanVersionConflict;
+use Matsvep\Ingest\Processing\MainIngredientCache;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -42,6 +44,12 @@ final class PlanManagerIntegrationTest extends TestCase
                     $id !== 15 ? 1 : 0, $id % 3 === 0 ? 'fish' : 'vegetarian', 0.7, 0.5, 2,
                     $id !== 16 ? 1 : 0, $id % 3 === 0 ? 0 : 1]);
             }
+            $db->prepare('INSERT INTO ingredient (id, canonical_name) VALUES (1, ?), (2, ?)')
+                ->execute(['Benchmark first', 'Benchmark second']);
+            $db->prepare('INSERT INTO recipe_ingredient '
+                . '(recipe_id, position, raw_text, ingredient_id, is_main) VALUES '
+                . '(1, 1, ?, 1, TRUE), (1, 2, ?, 2, TRUE)')
+                ->execute(['First ingredient', 'Second ingredient']);
             $householdRecipe = $db->prepare('INSERT INTO household_recipe '
                 . '(household_id, recipe_id, status, rating, rating_source, rated_at) '
                 . 'VALUES (?, ?, ?, ?, ?, ?)');
@@ -55,6 +63,29 @@ final class PlanManagerIntegrationTest extends TestCase
             $db->prepare("UPDATE engine_config SET version = 4 "
                 . "WHERE `key` = 'builder.temperature'")->execute();
             $engineConfig = EngineConfig::fromDatabase($db);
+            $repository = new PlanCandidateRepository($db, $engineConfig);
+            $loaded = $repository->load($householdId, new \DateTimeImmutable('2026-11-22'), false);
+            /** @param list<PlanCandidate> $candidates
+             *  @return list<int>
+             */
+            $firstIngredients = static function (array $candidates): array {
+                foreach ($candidates as $candidate) {
+                    if ($candidate->id === 1) {
+                        return $candidate->mainIngredientIds;
+                    }
+                }
+                throw new RuntimeException('The rated recipe was not loaded.');
+            };
+            self::assertSame([1, 2], $firstIngredients($loaded));
+            (new MainIngredientCache($db))->rebuild();
+            self::assertSame([1, 2], $firstIngredients($repository->load(
+                $householdId, new \DateTimeImmutable('2026-11-22'), false
+            )));
+            $db->prepare('UPDATE recipe_ingredient SET ingredient_id = 1 WHERE recipe_id = 1 AND position = 2')
+                ->execute();
+            self::assertSame([1, 1], $firstIngredients($repository->load(
+                $householdId, new \DateTimeImmutable('2026-11-22'), false
+            )));
             $candidateIds = array_map(
                 static fn ($candidate): int => $candidate->id,
                 (new PlanCandidateRepository($db, $engineConfig))->load(
