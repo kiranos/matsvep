@@ -102,11 +102,11 @@ function explainIngredientLookup(PDO $db): array
     $plan = [];
     while (($row = $query->fetch(PDO::FETCH_ASSOC)) !== false) {
         $plan[] = [
-            'table' => (string) $row['table'],
-            'type' => (string) $row['type'],
-            'key' => $row['key'] === null ? null : (string) $row['key'],
-            'rows' => (int) $row['rows'],
-            'extra' => (string) $row['Extra'],
+            'table' => DbValue::text($row['table'] ?? null),
+            'type' => DbValue::text($row['type'] ?? null),
+            'key' => ($row['key'] ?? null) === null ? null : DbValue::text($row['key']),
+            'rows' => DbValue::integer($row['rows'] ?? null),
+            'extra' => DbValue::text($row['Extra'] ?? null),
         ];
     }
     return $plan;
