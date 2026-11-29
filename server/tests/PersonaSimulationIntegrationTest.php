@@ -89,8 +89,10 @@ final class PersonaSimulationIntegrationTest extends TestCase
                 self::assertIsArray($report['personas']);
                 self::assertIsArray($report['personas']['husman_family']);
                 self::assertIsArray($report['shortlist_phases']);
-                self::assertGreaterThan(0, $report['shortlist_phases']['engine']['plan']['shortlist_rebuild']['count']);
-                self::assertGreaterThan(0, $report['shortlist_phases']['engine']['deck']['shortlist_reuse']['count']);
+                /** @var array<string, array<string, array<string, array{count: int, mean: float, p95: float}>>> $phases */
+                $phases = $report['shortlist_phases'];
+                self::assertGreaterThan(0, $phases['engine']['plan']['shortlist_rebuild']['count']);
+                self::assertGreaterThan(0, $phases['engine']['deck']['shortlist_reuse']['count']);
                 self::assertSame(
                     ['engine', 'random', 'favourites_only'],
                     array_keys($report['personas']['husman_family'])
