@@ -35,8 +35,14 @@ final class ApiKernel
         $this->households = new HouseholdManager($db, $config);
         $this->householdRecipes = new HouseholdRecipeManager($db, $learner, $config, $now);
         $this->onboarding = new OnboardingManager($db, $learner, $now);
-        $this->planning = new PlanningService($db, $config, $this->recipes, $this->householdRecipes,
-            $now, $planningObserver);
+        $this->planning = new PlanningService(
+            $db,
+            $config,
+            $this->recipes,
+            $this->householdRecipes,
+            $now,
+            $planningObserver
+        );
     }
 
     /** @param array<string,string> $headers
