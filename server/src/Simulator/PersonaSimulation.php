@@ -629,6 +629,7 @@ final class PersonaSimulation
         $this->lastHouseholdVersions = $current;
     }
 
+    /** @param array<string, mixed>|null $body */
     private function changeCategory(string $route, ?array $body, string $timing): string
     {
         if ($timing === 'settings' || str_contains($route, '/day-profiles')) {
