@@ -24,6 +24,16 @@ final class PersonaSimulation
     /** @var array<string, array<string, array<string, list<float>>>> */
     private array $shortlistTimings = [];
 
+    /** @var array<string, list<array{mismatch: string, change_category: string}>> */
+    private array $deckRebuildCauses = [];
+
+    private ?int $currentHouseholdId = null;
+
+    /** @var array{state: int, filter: int}|null */
+    private ?array $lastHouseholdVersions = null;
+
+    private string $lastFilterChangeCategory = 'none';
+
     private int $requestNumber = 0;
 
     private string $currentPolicy = 'unknown';
@@ -71,7 +81,8 @@ final class PersonaSimulation
         }
         return ['seed' => $seed, 'weeks' => $weeks, 'start_date' => $start->format('Y-m-d'),
             'personas' => $results, 'timings_ms' => $this->timingReport(),
-            'shortlist_phases' => $this->shortlistTimingReport()];
+            'shortlist_phases' => $this->shortlistTimingReport(),
+            'deck_rebuild_causes' => $this->deckRebuildCauses];
     }
 
     /** @param array<string,mixed> $persona
@@ -92,6 +103,9 @@ final class PersonaSimulation
         $insert = $this->db->prepare('INSERT INTO household (name, timezone) VALUES (?, ?)');
         $insert->execute(['Simulator ' . $code . ' ' . $policy, 'Europe/Stockholm']);
         $householdId = (int) $this->db->lastInsertId();
+        $this->currentHouseholdId = $householdId;
+        $this->lastHouseholdVersions = $this->householdVersions();
+        $this->lastFilterChangeCategory = 'none';
         $insert = $this->db->prepare("INSERT INTO `user` (email, password_hash, role, household_id) VALUES (?, ?, 'member', ?)");
         $insert->execute([$email, password_hash($password, PASSWORD_DEFAULT), $householdId]);
         $token = DbValue::text($this->expect(200, $this->call(
@@ -125,6 +139,8 @@ final class PersonaSimulation
             $today = $start->modify('+' . $day . ' days')->setTime(12, 0);
             $week = intdiv($day, 7);
             $maintenance = (new PlanningMaintenance($this->db, $this->config, $today))->run();
+            $this->noteHouseholdVersionChange($maintenance['expired_carryovers'] > 0
+                ? 'carry_over' : 'cooked_unconfirmed_recency');
             $metrics['unconfirmed'] += $maintenance['unconfirmed'];
             if ($day > 0) {
                 $yesterday = $today->modify('-1 day')->format('Y-m-d');
@@ -192,6 +208,8 @@ final class PersonaSimulation
                 $this->config,
                 $last->modify('+' . $offset . ' days')
             ))->run();
+            $this->noteHouseholdVersionChange($maintenance['expired_carryovers'] > 0
+                ? 'carry_over' : 'cooked_unconfirmed_recency');
             $metrics['unconfirmed'] += $maintenance['unconfirmed'];
         }
         return $this->summarize($householdId, $metrics);
@@ -551,6 +569,7 @@ final class PersonaSimulation
         if (in_array($method, ['POST', 'PUT', 'PATCH'], true) && $token !== null) {
             $headers['Idempotency-Key'] = $this->uuid();
         }
+        $deckMismatch = $timing === 'deck' ? $this->deckMismatch($route) : null;
         $started = hrtime(true);
         $shortlistPhase = 'none';
         $observer = static function (string $phase, float $milliseconds) use (&$shortlistPhase): void {
@@ -567,10 +586,96 @@ final class PersonaSimulation
         );
         $elapsed = (hrtime(true) - $started) / 1_000_000;
         $this->timings[$timing][] = $elapsed;
+        $this->noteHouseholdVersionChange($this->changeCategory($route, $body, $timing));
         if (in_array($timing, ['plan', 'deck'], true)) {
             $this->shortlistTimings[$this->currentPolicy][$timing][$shortlistPhase][] = $elapsed;
         }
+        if ($timing === 'deck' && $shortlistPhase === 'shortlist_rebuild') {
+            $this->deckRebuildCauses[$this->currentPolicy][] = [
+                'mismatch' => $deckMismatch ?? 'missing_shortlist',
+                'change_category' => $deckMismatch === 'config' ? 'config_change'
+                    : $this->lastFilterChangeCategory,
+            ];
+        }
         return $result;
+    }
+
+    /** @return array{state: int, filter: int} */
+    private function householdVersions(): array
+    {
+        if ($this->currentHouseholdId === null) {
+            throw new RuntimeException('Simulation household is missing.');
+        }
+        $query = $this->db->prepare('SELECT state_version, filter_version FROM household WHERE id = ?');
+        $query->execute([$this->currentHouseholdId]);
+        $row = $query->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            throw new RuntimeException('Simulation household is missing.');
+        }
+        return ['state' => DbValue::integer($row['state_version']),
+            'filter' => DbValue::integer($row['filter_version'])];
+    }
+
+    private function noteHouseholdVersionChange(string $category): void
+    {
+        if ($this->currentHouseholdId === null) {
+            return;
+        }
+        $current = $this->householdVersions();
+        if ($this->lastHouseholdVersions !== null
+            && $current['filter'] !== $this->lastHouseholdVersions['filter']) {
+            $this->lastFilterChangeCategory = $category;
+        }
+        $this->lastHouseholdVersions = $current;
+    }
+
+    private function changeCategory(string $route, ?array $body, string $timing): string
+    {
+        if ($timing === 'settings' || str_contains($route, '/day-profiles')) {
+            return 'setting_or_day_profile';
+        }
+        if ($timing === 'answer') {
+            if (($body['outcome'] ?? null) === 'not_cooked') {
+                return ($body['not_cooked_action'] ?? null) === 'remove'
+                    ? 'block_or_remove' : 'carry_over';
+            }
+            $rating = $body['rating'] ?? null;
+            return is_int($rating) && $rating <= $this->config->integer('filter.hide_at_or_below')
+                ? 'hidden_rating' : 'cooked_unconfirmed_recency';
+        }
+        if (str_contains($route, '/ratings') || $timing === 'onboarding') {
+            return 'hidden_rating';
+        }
+        if (str_contains($route, '/block') || str_contains($route, '/remove')
+            || str_contains($route, '/library-status')) {
+            return 'block_or_remove';
+        }
+        if (in_array($timing, ['plan', 'choose', 'replace'], true)) {
+            return 'carry_over';
+        }
+        return 'other';
+    }
+
+    private function deckMismatch(string $route): ?string
+    {
+        if ($this->currentHouseholdId === null
+            || preg_match('~^/plans/([0-9]+)/deck(?:\\?|$)~', $route, $matches) !== 1) {
+            return null;
+        }
+        $query = $this->db->prepare('SELECT p.shortlist_filter_version, p.shortlist_config_version, '
+            . 'h.filter_version, (SELECT COALESCE(SUM(version), 1) FROM engine_config) AS config_version '
+            . 'FROM plan p JOIN household h ON h.id = p.household_id '
+            . 'WHERE p.id = ? AND h.id = ?');
+        $query->execute([(int) $matches[1], $this->currentHouseholdId]);
+        $row = $query->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+        $filter = $row['shortlist_filter_version'] === null
+            || DbValue::integer($row['shortlist_filter_version']) !== DbValue::integer($row['filter_version']);
+        $config = $row['shortlist_config_version'] === null
+            || DbValue::integer($row['shortlist_config_version']) !== DbValue::integer($row['config_version']);
+        return $filter && $config ? 'filter_and_config' : ($filter ? 'filter' : ($config ? 'config' : 'none'));
     }
 
     /** @param array{int,array<string,mixed>} $result
