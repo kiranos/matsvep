@@ -36,6 +36,7 @@ final class PlanCandidate
         public readonly ?int $similarRatedStars = null,
         public readonly ?string $mealType = null,
         public readonly bool $eligible = true,
+        public readonly ?int $lastCookedRating = null,
     ) {
     }
 
@@ -66,7 +67,8 @@ final class PlanCandidate
             $this->daysSinceRejected,
             $stars,
             $this->mealType,
-            $this->eligible
+            $this->eligible,
+            $this->lastCookedRating
         );
     }
 
@@ -97,7 +99,8 @@ final class PlanCandidate
             $this->daysSinceRejected,
             $this->similarRatedStars,
             $this->mealType,
-            $this->eligible
+            $this->eligible,
+            $this->lastCookedRating
         );
     }
 
@@ -129,6 +132,7 @@ final class PlanCandidate
             $this->rejectedSessions,
             $this->daysSinceRejected,
             $this->wishlisted,
+            $this->lastCookedRating,
         );
     }
 }

@@ -102,6 +102,8 @@ final class EngineTest extends TestCase
         self::assertSame(0.0, $scorer->due(null, null));
         self::assertEqualsWithDelta(0.5, $scorer->due(5, 21), 0.000001);
         self::assertSame(0.0, $scorer->due(3, 30));
+        self::assertSame(0.0, $scorer->due(5, 30, 3));
+        self::assertEqualsWithDelta(6 / 14, $scorer->due(3, 20, 5), 0.000001);
         self::assertEqualsWithDelta(0.5, $scorer->skipPenalty(7, 0, null), 0.000001);
         self::assertEqualsWithDelta(0.5, $scorer->skipPenalty(null, 5, 15), 0.000001);
         self::assertSame(0.0, $scorer->skipPenalty(null, 4, 0));
@@ -146,12 +148,38 @@ final class EngineTest extends TestCase
     public function testFilters(): void
     {
         $filters = new Filters($this->config());
-        $input = new FilterInput(true, true, 'ok', 'available', false, false, 5, 13, false, false);
+        $input = new FilterInput(true, true, 'ok', 'available', false, false, 5, 13, 5, false, false);
         self::assertSame(['cooldown'], $filters->reasons($input));
-        self::assertTrue($filters->passes(new FilterInput(true, true, 'source_gone', 'available', false, false, 5, 14, false, false)));
+        self::assertTrue($filters->passes(new FilterInput(true, true, 'source_gone', 'available', false, false, 5, 14, 5, false, false)));
+        self::assertSame(['cooldown'], $filters->reasons(new FilterInput(
+            true,
+            true,
+            'ok',
+            'available',
+            false,
+            false,
+            5,
+            30,
+            3,
+            false,
+            false
+        )));
+        self::assertTrue($filters->passes(new FilterInput(
+            true,
+            true,
+            'ok',
+            'available',
+            false,
+            false,
+            3,
+            20,
+            5,
+            false,
+            false
+        )));
         self::assertSame(
             ['inactive_recipe', 'not_dinner_candidate', 'blocked', 'vegetarian_blocked', 'low_rating', 'already_chosen'],
-            $filters->reasons(new FilterInput(false, false, 'gone', 'blocked', true, true, 2, null, true, false))
+            $filters->reasons(new FilterInput(false, false, 'gone', 'blocked', true, true, 2, null, null, true, false))
         );
     }
 }

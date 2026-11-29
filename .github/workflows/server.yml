@@ -65,3 +65,6 @@ jobs:
       - name: API planning benchmark
         working-directory: server
         run: php bin/benchmark-plan-database.php --api
+      - name: API planning benchmark with cooked history
+        working-directory: server
+        run: php bin/benchmark-plan-database.php --api --history=60

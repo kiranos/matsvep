@@ -37,6 +37,7 @@ final class ScoreInput
         public readonly int $rejectedSessions,
         public readonly ?int $daysSinceRejected,
         public readonly bool $wishlisted,
+        public readonly ?int $lastCookedRating = null,
     ) {
     }
 }

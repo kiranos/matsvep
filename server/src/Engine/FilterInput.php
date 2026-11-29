@@ -15,6 +15,7 @@ final class FilterInput
         public readonly bool $blockVegetarian,
         public readonly ?int $rating,
         public readonly ?int $daysSinceGroupCooked,
+        public readonly ?int $lastCookedRating,
         public readonly bool $recipeChosen,
         public readonly bool $groupChosen,
     ) {

@@ -11,6 +11,7 @@ use Matsvep\Engine\Learner;
 use Matsvep\Engine\OnboardingManager;
 use Matsvep\Engine\PlanningService;
 use DateTimeImmutable;
+use Closure;
 use PDO;
 use Throwable;
 
@@ -24,7 +25,7 @@ final class ApiKernel
     private OnboardingManager $onboarding;
     private PlanningService $planning;
 
-    public function __construct(PDO $db, ?DateTimeImmutable $now = null)
+    public function __construct(PDO $db, ?DateTimeImmutable $now = null, ?Closure $planningObserver = null)
     {
         $config = EngineConfig::fromDatabase($db);
         $this->auth = new AppAuth($db, $config);
@@ -34,7 +35,8 @@ final class ApiKernel
         $this->households = new HouseholdManager($db, $config);
         $this->householdRecipes = new HouseholdRecipeManager($db, $learner, $config, $now);
         $this->onboarding = new OnboardingManager($db, $learner, $now);
-        $this->planning = new PlanningService($db, $config, $this->recipes, $this->householdRecipes, $now);
+        $this->planning = new PlanningService($db, $config, $this->recipes, $this->householdRecipes,
+            $now, $planningObserver);
     }
 
     /** @param array<string,string> $headers

@@ -74,6 +74,11 @@ final class PersonaSimulationIntegrationTest extends TestCase
                     $clone->releaseCrawlerLock();
                 }
                 self::assertSame(40, $counts['recipe']);
+                self::assertSame(40, $counts['recipe_main_ingredient']);
+                $cached = $target->prepare('SELECT COUNT(*) FROM recipe_main_ingredient '
+                    . 'WHERE JSON_LENGTH(ingredients_by_position) > 0');
+                $cached->execute();
+                self::assertSame(40, (int) $cached->fetchColumn());
                 self::assertGreaterThan(0, $copyMs);
                 $simulatorSettings->seed($target);
                 $smallShortlist = $target->prepare('UPDATE engine_config SET value = ? WHERE `key` = ?');
@@ -83,6 +88,9 @@ final class PersonaSimulationIntegrationTest extends TestCase
                 self::assertSame(2, $report['weeks']);
                 self::assertIsArray($report['personas']);
                 self::assertIsArray($report['personas']['husman_family']);
+                self::assertIsArray($report['shortlist_phases']);
+                self::assertGreaterThan(0, $report['shortlist_phases']['engine']['plan']['shortlist_rebuild']['count']);
+                self::assertGreaterThan(0, $report['shortlist_phases']['engine']['deck']['shortlist_reuse']['count']);
                 self::assertSame(
                     ['engine', 'random', 'favourites_only'],
                     array_keys($report['personas']['husman_family'])
