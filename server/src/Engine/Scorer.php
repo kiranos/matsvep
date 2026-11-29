@@ -18,7 +18,7 @@ final class Scorer
         $content = $this->content($input->affinities);
         $pref = $this->preference($content, $input->rating, $input->siblingMeanRating);
         $dayfit = $this->dayFit($input);
-        $due = $this->due($input->rating, $input->daysSinceGroupCooked);
+        $due = $this->due($input->rating, $input->daysSinceGroupCooked, $input->lastCookedRating);
         $explore = $input->rating === null ? self::clamp(1 - $input->meanConfidence) : 0.0;
         $variety = $this->varietyPenalty($input);
         $skip = $this->skipPenalty($input->daysSinceReplaced, $input->rejectedSessions, $input->daysSinceRejected);
@@ -88,13 +88,12 @@ final class Scorer
         throw new InvalidArgumentException('Unknown day profile: ' . $input->profile);
     }
 
-    public function due(?int $rating, ?int $daysSinceGroupCooked): float
+    public function due(?int $rating, ?int $daysSinceGroupCooked, ?int $lastCookedRating = null): float
     {
         if ($daysSinceGroupCooked === null) {
             return $rating === null ? 0.0 : 1.0;
         }
-        $bucket = $rating === 5 ? 5 : ($rating === 3 ? 3 : 4);
-        $cooldown = $this->config->integer('cooldown.days.' . $bucket);
+        $cooldown = (new Cooldown($this->config))->days($lastCookedRating ?? $rating);
         return self::clamp(($daysSinceGroupCooked - $cooldown) / $cooldown);
     }
 

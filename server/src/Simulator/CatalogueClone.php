@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Matsvep\Simulator;
 
+use Matsvep\Ingest\Processing\MainIngredientCache;
 use PDO;
 use RuntimeException;
 
@@ -56,6 +57,7 @@ final class CatalogueClone
             foreach (self::TABLES as $table) {
                 $counts[$table] = $this->copyTable($table);
             }
+            $counts['recipe_main_ingredient'] = (new MainIngredientCache($this->target))->rebuild();
             $this->target->commit();
             return $counts;
         } catch (\Throwable $error) {

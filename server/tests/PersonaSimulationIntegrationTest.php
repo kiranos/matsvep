@@ -60,6 +60,7 @@ final class PersonaSimulationIntegrationTest extends TestCase
             $sourceConfig->execute();
             self::assertSame(0, (int) $sourceConfig->fetchColumn());
             $reports = [];
+            $phaseCounts = [];
             foreach (array_slice($names, 1) as $name) {
                 $target = new PDO($dsn . ';dbname=' . $name, $settings['DB_USER'], $settings['DB_PASSWORD'], $options);
                 DatabaseConnection::setUtc($target);
@@ -74,6 +75,11 @@ final class PersonaSimulationIntegrationTest extends TestCase
                     $clone->releaseCrawlerLock();
                 }
                 self::assertSame(40, $counts['recipe']);
+                self::assertSame(40, $counts['recipe_main_ingredient']);
+                $cached = $target->prepare('SELECT COUNT(*) FROM recipe_main_ingredient '
+                    . 'WHERE JSON_LENGTH(ingredients_by_position) > 0');
+                $cached->execute();
+                self::assertSame(40, (int) $cached->fetchColumn());
                 self::assertGreaterThan(0, $copyMs);
                 $simulatorSettings->seed($target);
                 $smallShortlist = $target->prepare('UPDATE engine_config SET value = ? WHERE `key` = ?');
@@ -83,6 +89,15 @@ final class PersonaSimulationIntegrationTest extends TestCase
                 self::assertSame(2, $report['weeks']);
                 self::assertIsArray($report['personas']);
                 self::assertIsArray($report['personas']['husman_family']);
+                self::assertIsArray($report['shortlist_phases']);
+                /** @var array<string, array<string, array<string, array{count: int, mean: float, p95: float}>>> $phases */
+                $phases = $report['shortlist_phases'];
+                self::assertGreaterThan(0, $phases['engine']['plan']['shortlist_rebuild']['count']);
+                self::assertGreaterThan(0, $phases['engine']['deck']['shortlist_reuse']['count']);
+                $phaseCounts[] = [
+                    $phases['engine']['plan']['shortlist_rebuild']['count'],
+                    $phases['engine']['deck']['shortlist_reuse']['count'],
+                ];
                 self::assertSame(
                     ['engine', 'random', 'favourites_only'],
                     array_keys($report['personas']['husman_family'])
@@ -112,9 +127,11 @@ final class PersonaSimulationIntegrationTest extends TestCase
                     'Simulator husman_family favourites_only']);
                 self::assertSame(0, (int) $baselineSwipes->fetchColumn());
                 unset($report['timings_ms']);
+                unset($report['shortlist_phases']);
                 $reports[] = $report;
             }
             self::assertSame($reports[0], $reports[1]);
+            self::assertSame($phaseCounts[0], $phaseCounts[1]);
             $this->assertFailedRunDropsDatabase($admin, $source, $settings, $names[0], $prefix);
             $count = $source->prepare('SELECT COUNT(*) FROM household');
             $count->execute();

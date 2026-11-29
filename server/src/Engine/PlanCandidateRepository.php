@@ -39,17 +39,8 @@ final class PlanCandidateRepository
         $planJoin = $planId === null ? '' : ' JOIN plan_candidate pc ON pc.plan_id = ? AND pc.recipe_id = r.id ';
         $shortlistClause = $shortlistIds === null ? '' : ' AND r.id IN ('
             . implode(',', array_fill(0, count($shortlistIds), '?')) . ')';
-        $cookedQuery = $this->db->prepare('SELECT 1 FROM household_recipe '
-            . 'WHERE household_id = ? AND last_cooked_at IS NOT NULL LIMIT 1');
-        $cookedQuery->execute([$householdId]);
-        $hasCooked = $cookedQuery->fetchColumn() !== false;
-        $cooldownClause = $hasCooked ? 'AND NOT EXISTS (SELECT 1 FROM household_recipe cooked '
-            . 'JOIN recipe cooked_recipe ON cooked_recipe.id = cooked.recipe_id '
-            . 'WHERE cooked.household_id = ? AND cooked.last_cooked_at IS NOT NULL '
-            . 'AND (cooked.recipe_id = r.id OR (r.dish_group_id IS NOT NULL '
-            . 'AND cooked_recipe.dish_group_id = r.dish_group_id)) '
-            . 'AND DATEDIFF(?, cooked.last_cooked_at) < CASE '
-            . 'WHEN cooked.rating = 5 THEN ? WHEN cooked.rating = 3 THEN ? ELSE ? END)' : '';
+        $groupCooked = $this->groupCooked($householdId, $date);
+        $cooldown = new Cooldown($this->config);
         $query = $this->db->prepare(
             'SELECT r.id, COALESCE(r.dish_group_id, -r.id) AS group_id, r.total_time_min, '
             . 'r.leftover_score, r.festive_score, r.effort, r.main_protein, r.cuisine, r.carb_base, '
@@ -60,8 +51,7 @@ final class PlanCandidateRepository
             . 'WHERE ((r.active = TRUE AND r.is_dinner_candidate = TRUE '
             . "AND (hr.status IS NULL OR hr.status = 'library') "
             . 'AND (hr.rating IS NULL OR hr.rating > ?) '
-            . 'AND (? = FALSE OR r.is_vegetarian IS NULL OR r.is_vegetarian = FALSE) '
-            . $cooldownClause . ')'
+            . 'AND (? = FALSE OR r.is_vegetarian IS NULL OR r.is_vegetarian = FALSE))'
             . $includeClause . ')' . $shortlistClause . ' '
             . 'ORDER BY r.id'
         );
@@ -69,17 +59,18 @@ final class PlanCandidateRepository
             $householdId,
             $this->config->integer('filter.hide_at_or_below'),
             $blockVegetarian ? 1 : 0,
-        ], $hasCooked ? [
-            $householdId,
-            $date,
-            $this->config->integer('cooldown.days.5'),
-            $this->config->integer('cooldown.days.3'),
-            $this->config->integer('cooldown.days.4'),
-        ] : [], $alwaysInclude, $shortlistIds ?? []));
+        ], $alwaysInclude, $shortlistIds ?? []));
         /** @var array<int, array<string, int|float|string|null>> $rows */
         $rows = [];
         foreach ($this->rows($query) as $row) {
-            $rows[(int) $row['id']] = $row;
+            $id = (int) $row['id'];
+            $group = (int) $row['group_id'];
+            $lastCooked = $groupCooked[$group] ?? null;
+            if ($lastCooked !== null && $lastCooked['days_since'] < $cooldown->days($lastCooked['rating'])
+                && !in_array($id, $alwaysInclude, true)) {
+                continue;
+            }
+            $rows[$id] = $row;
         }
         if ($rows === []) {
             return [];
@@ -89,7 +80,6 @@ final class PlanCandidateRepository
         $ingredients = $this->ingredients($rows, $planId !== null || $shortlistIds !== null);
         $siblings = $this->siblings($householdId);
         $skips = $this->skips($householdId, $date);
-        $groupCookedDays = $this->groupCookedDays($householdId, $date);
         $filters = new Filters($this->config);
         $all = [];
         foreach ($rows as $id => $row) {
@@ -125,7 +115,8 @@ final class PlanCandidateRepository
                 $row['is_vegetarian'] === null ? null : (bool) $row['is_vegetarian'],
                 $blockVegetarian,
                 $row['rating'] === null ? null : (int) $row['rating'],
-                $groupCookedDays[$group] ?? null,
+                $groupCooked[$group]['days_since'] ?? null,
+                $groupCooked[$group]['rating'] ?? null,
                 false,
                 false
             ));
@@ -141,7 +132,7 @@ final class PlanCandidateRepository
                 (int) ($row['effort'] ?? 2),
                 $tags[$id] ?? [],
                 $features,
-                $groupCookedDays[$group] ?? null,
+                $groupCooked[$group]['days_since'] ?? null,
                 $featureCount === 0 ? 0.0 : $meanConfidence / $featureCount,
                 is_string($row['main_protein']) ? $row['main_protein'] : null,
                 is_string($row['cuisine']) ? $row['cuisine'] : null,
@@ -155,6 +146,7 @@ final class PlanCandidateRepository
                 null,
                 is_string($row['meal_type']) ? $row['meal_type'] : null,
                 $eligible,
+                $groupCooked[$group]['rating'] ?? null,
             );
         }
         $this->lastLoadedCount = count($all);
@@ -292,19 +284,23 @@ final class PlanCandidateRepository
         return $skips;
     }
 
-    /** @return array<int, int> */
-    private function groupCookedDays(int $householdId, string $date): array
+    /** @return array<int, array{days_since: int, rating: int}> */
+    private function groupCooked(int $householdId, string $date): array
     {
         $query = $this->db->prepare('SELECT COALESCE(r.dish_group_id, -r.id) AS group_id, '
-            . 'DATEDIFF(?, MAX(hr.last_cooked_at)) AS days_since FROM household_recipe hr '
+            . 'DATEDIFF(?, hr.last_cooked_at) AS days_since, hr.rating FROM household_recipe hr '
             . 'JOIN recipe r ON r.id = hr.recipe_id WHERE hr.household_id = ? '
-            . 'AND hr.last_cooked_at IS NOT NULL GROUP BY group_id');
+            . 'AND hr.last_cooked_at IS NOT NULL ORDER BY hr.last_cooked_at DESC, hr.recipe_id DESC');
         $query->execute([$date, $householdId]);
-        $days = [];
+        $recent = [];
         foreach ($this->rows($query) as $row) {
-            $days[(int) $row['group_id']] = (int) $row['days_since'];
+            $group = (int) $row['group_id'];
+            if (!isset($recent[$group])) {
+                $recent[$group] = ['days_since' => (int) $row['days_since'],
+                    'rating' => $row['rating'] === null ? 4 : (int) $row['rating']];
+            }
         }
-        return $days;
+        return $recent;
     }
 
     /** @return Generator<int, array<string, int|float|string|null>> */

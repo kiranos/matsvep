@@ -9,6 +9,7 @@ use DateTimeZone;
 use Matsvep\Api\ApiKernel;
 use Matsvep\Api\DbValue;
 use Matsvep\Engine\EngineConfig;
+use Matsvep\Engine\Cooldown;
 use Matsvep\Engine\PlanningMaintenance;
 use PDO;
 use RuntimeException;
@@ -19,6 +20,9 @@ final class PersonaSimulation
 
     /** @var array<string,list<float>> */
     private array $timings = [];
+
+    /** @var array<string, array<string, array<string, list<float>>>> */
+    private array $shortlistTimings = [];
 
     private int $requestNumber = 0;
 
@@ -66,7 +70,8 @@ final class PersonaSimulation
             $results[$code] = $policies;
         }
         return ['seed' => $seed, 'weeks' => $weeks, 'start_date' => $start->format('Y-m-d'),
-            'personas' => $results, 'timings_ms' => $this->timingReport()];
+            'personas' => $results, 'timings_ms' => $this->timingReport(),
+            'shortlist_phases' => $this->shortlistTimingReport()];
     }
 
     /** @param array<string,mixed> $persona
@@ -379,24 +384,23 @@ final class PersonaSimulation
         if ($query->fetchColumn() !== false) {
             return false;
         }
-        $query = $this->db->prepare('SELECT hr.rating, MAX(CASE WHEN cooked_recipe.id IS NOT NULL '
-            . 'THEN m.cooked_on END) AS last_cooked FROM recipe r '
-            . 'LEFT JOIN household_recipe hr ON hr.household_id = ? AND hr.recipe_id = r.id '
-            . 'LEFT JOIN meal_log m ON m.household_id = ? AND m.cooked_on <= ? '
-            . 'LEFT JOIN recipe cooked_recipe ON cooked_recipe.id = m.recipe_id '
-            . 'AND (cooked_recipe.id = r.id OR (r.dish_group_id IS NOT NULL '
-            . 'AND cooked_recipe.dish_group_id = r.dish_group_id)) '
-            . 'WHERE r.id = ? GROUP BY hr.rating');
-        $query->execute([$householdId, $householdId, $now->format('Y-m-d'), $recipeId]);
+        $query = $this->db->prepare('SELECT cooked.last_cooked_at, cooked.rating FROM recipe r '
+            . 'JOIN household_recipe cooked ON cooked.household_id = ? '
+            . 'AND cooked.last_cooked_at IS NOT NULL AND DATE(cooked.last_cooked_at) <= ? '
+            . 'JOIN recipe cooked_recipe ON cooked_recipe.id = cooked.recipe_id '
+            . 'AND (cooked_recipe.id = r.id OR '
+            . '(r.dish_group_id IS NOT NULL AND cooked_recipe.dish_group_id = r.dish_group_id)) '
+            . 'WHERE r.id = ? ORDER BY cooked.last_cooked_at DESC, cooked.recipe_id DESC LIMIT 1');
+        $query->execute([$householdId, $now->format('Y-m-d'), $recipeId]);
         $row = $query->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($row) || $row['last_cooked'] === null) {
+        if (!is_array($row)) {
             return false;
         }
-        $rating = $row['rating'] === null ? 4 : DbValue::integer($row['rating']);
-        $rating = in_array($rating, [3, 5], true) ? $rating : 4;
-        $days = (new DateTimeImmutable(DbValue::text($row['last_cooked'])))
+        $rating = $row['rating'] === null ? null : DbValue::integer($row['rating']);
+        $cookedDate = (new DateTimeImmutable(DbValue::text($row['last_cooked_at'])))->format('Y-m-d');
+        $days = (new DateTimeImmutable($cookedDate))
             ->diff(new DateTimeImmutable($now->format('Y-m-d')))->days;
-        return $days < $this->config->integer('cooldown.days.' . $rating);
+        return $days < (new Cooldown($this->config))->days($rating);
     }
 
     /** @param array<string,mixed> $choice
@@ -548,14 +552,24 @@ final class PersonaSimulation
             $headers['Idempotency-Key'] = $this->uuid();
         }
         $started = hrtime(true);
-        $result = (new ApiKernel($this->db, $now))->handle(
+        $shortlistPhase = 'none';
+        $observer = static function (string $phase, float $milliseconds) use (&$shortlistPhase): void {
+            if ($phase === 'shortlist_reuse' || $phase === 'shortlist_rebuild') {
+                $shortlistPhase = $phase;
+            }
+        };
+        $result = (new ApiKernel($this->db, $now, $observer))->handle(
             $method,
             '/api/v1' . $route,
             $body === null ? '' : json_encode($body === [] ? (object) [] : $body, JSON_THROW_ON_ERROR),
             $headers,
             '127.0.0.1'
         );
-        $this->timings[$timing][] = (hrtime(true) - $started) / 1_000_000;
+        $elapsed = (hrtime(true) - $started) / 1_000_000;
+        $this->timings[$timing][] = $elapsed;
+        if (in_array($timing, ['plan', 'deck'], true)) {
+            $this->shortlistTimings[$this->currentPolicy][$timing][$shortlistPhase][] = $elapsed;
+        }
         return $result;
     }
 
@@ -601,6 +615,26 @@ final class PersonaSimulation
             $count = count($samples);
             $result[$name] = ['count' => $count, 'mean' => round(array_sum($samples) / $count, 3),
                 'p95' => round($samples[min($count - 1, (int) ceil($count * 0.95) - 1)], 3)];
+        }
+        return $result;
+    }
+
+    /** @return array<string, array<string, array<string, array{count: int, mean: float, p95: float}>>> */
+    private function shortlistTimingReport(): array
+    {
+        $result = [];
+        foreach ($this->shortlistTimings as $policy => $calls) {
+            foreach ($calls as $call => $phases) {
+                foreach ($phases as $phase => $samples) {
+                    sort($samples, SORT_NUMERIC);
+                    $count = count($samples);
+                    $result[$policy][$call][$phase] = [
+                        'count' => $count,
+                        'mean' => round(array_sum($samples) / $count, 3),
+                        'p95' => round($samples[min($count - 1, (int) ceil($count * 0.95) - 1)], 3),
+                    ];
+                }
+            }
         }
         return $result;
     }

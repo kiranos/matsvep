@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Matsvep\Simulator;
 
 use DateTimeImmutable;
+use Matsvep\Engine\Cooldown;
 use Matsvep\Engine\EngineConfig;
 
 final class CooldownReport
@@ -18,6 +19,7 @@ final class CooldownReport
      */
     public function summarize(array $meals): array
     {
+        /** @var array<int, array{date: DateTimeImmutable, rating: ?int}> $lastCooked */
         $lastCooked = [];
         $recipes = [];
         $groups = [];
@@ -25,14 +27,13 @@ final class CooldownReport
         foreach ($meals as $meal) {
             $group = $meal['group_id'];
             $date = new DateTimeImmutable($meal['date']);
-            $rating = in_array($meal['rating'], [3, 5], true) ? $meal['rating'] : 4;
             if (!$meal['placed_carryover'] && isset($lastCooked[$group])) {
-                $days = $lastCooked[$group]->diff($date)->days;
-                if ($days < $this->config->integer('cooldown.days.' . $rating)) {
+                $days = $lastCooked[$group]['date']->diff($date)->days;
+                if ($days < (new Cooldown($this->config))->days($lastCooked[$group]['rating'])) {
                     $violations++;
                 }
             }
-            $lastCooked[$group] = $date;
+            $lastCooked[$group] = ['date' => $date, 'rating' => $meal['rating']];
             $recipes[$meal['recipe_id']] = true;
             $groups[$group] = true;
         }

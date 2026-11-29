@@ -30,8 +30,7 @@ final class Filters
             $reasons[] = 'low_rating';
         }
         if ($input->daysSinceGroupCooked !== null) {
-            $rating = $input->rating === 5 ? 5 : ($input->rating === 3 ? 3 : 4);
-            if ($input->daysSinceGroupCooked < $this->config->integer('cooldown.days.' . $rating)) {
+            if ($input->daysSinceGroupCooked < (new Cooldown($this->config))->days($input->lastCookedRating)) {
                 $reasons[] = 'cooldown';
             }
         }

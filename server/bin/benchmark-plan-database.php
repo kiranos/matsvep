@@ -91,6 +91,17 @@ function insertRows(PDO $db, string $table, array $columns, array $rows): void
     $db->prepare($sql)->execute($values);
 }
 
+function seedCookedHistory(PDO $db, int $householdId, int $count, string $week): void
+{
+    $update = $db->prepare('UPDATE household_recipe SET last_cooked_at = ?, rating = ? '
+        . 'WHERE household_id = ? AND recipe_id = ?');
+    for ($index = 1; $index <= $count; $index++) {
+        $daysAgo = intdiv($index - 1, 5) * 7 + ($index - 1) % 5;
+        $cooked = (new DateTimeImmutable($week))->modify('-' . $daysAgo . ' days')->format('Y-m-d 18:00:00');
+        $update->execute([$cooked, [3, 4, 5][$index % 3], $householdId, $index]);
+    }
+}
+
 /** @return list<array{table: string, type: string, key: ?string, rows: int, extra: string}> */
 function explainIngredientLookup(PDO $db): array
 {
@@ -143,6 +154,7 @@ $phaseTimes = [];
 $count = 16365;
 $recipeCount = 37600;
 $rated = 100;
+$history = 0;
 $ingredientRowsPerRecipe = 13;
 $readonly = false;
 $apiMode = false;
@@ -163,8 +175,10 @@ foreach (array_slice($arguments, 1) as $argument) {
         $recipeCount = (int) $match[1];
     } elseif (preg_match('/^--rated=(0|[1-9][0-9]*)$/', $argument, $match) === 1) {
         $rated = (int) $match[1];
+    } elseif (preg_match('/^--history=(0|[1-9][0-9]*)$/', $argument, $match) === 1) {
+        $history = (int) $match[1];
     } else {
-        throw new InvalidArgumentException('Use --readonly [--household=ID], or --recipes=N --candidates=N [--rated=N].');
+        throw new InvalidArgumentException('Use --readonly [--household=ID], or --recipes=N --candidates=N [--rated=N] [--history=N].');
     }
 }
 if ($readonly) {
@@ -204,6 +218,9 @@ if ($householdId !== null) {
 }
 if ($rated > $count) {
     throw new InvalidArgumentException('Rated count exceeds candidate count.');
+}
+if ($history > $rated) {
+    throw new InvalidArgumentException('Cooked history count exceeds rated count.');
 }
 if ($count > $recipeCount) {
     throw new InvalidArgumentException('Candidate count exceeds recipe count.');
@@ -295,6 +312,7 @@ try {
         $api = new ApiKernel($db);
         $week = (new DateTimeImmutable('now', new DateTimeZone('Europe/Stockholm')));
         $week = $week->modify('-' . $week->format('w') . ' days')->format('Y-m-d');
+        seedCookedHistory($db, $householdId, $history, $week);
         $request = static function (string $method, string $path, ?array $body = null) use ($api, &$token): array {
             $headers = ['Authorization' => 'Bearer ' . $token];
             if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
@@ -372,6 +390,7 @@ try {
             for ($recipeId = 1; $recipeId <= $rated; $recipeId++) {
                 $rating->execute([$sampleHousehold, $recipeId]);
             }
+            seedCookedHistory($db, $sampleHousehold, $history, $week);
             $token = DbValue::text($auth->login(['email' => $email,
                 'password' => $password, 'platform' => 'windows'], '127.0.0.1')['access_token']);
             PlanningBenchmarkStatement::$queries = [];
@@ -425,6 +444,7 @@ try {
         }
         echo json_encode(
             ['recipe_count' => $recipeCount, 'candidate_count' => $count, 'rated_count' => $rated,
+            'cooked_history_count' => $history,
             'ingredient_rows_per_recipe' => $ingredientRowsPerRecipe,
             'ingredient_explain_before' => $ingredientExplainBefore,
             'ingredient_explain_after' => $ingredientExplainAfter,
@@ -448,6 +468,7 @@ try {
         $phaseTimes[$phase] = round($ms, 2);
     });
     $week = (new DateTimeImmutable('next sunday'))->format('Y-m-d');
+    seedCookedHistory($db, $householdId, $history, $week);
     $days = [];
     for ($offset = 0; $offset < 7; $offset++) {
         $days[] = (new DateTimeImmutable($week))->modify('+' . $offset . ' days')->format('Y-m-d');
@@ -467,6 +488,7 @@ try {
         'recipe_count' => $recipeCount,
         'candidate_count' => $count,
         'rated_count' => $rated,
+        'cooked_history_count' => $history,
         'ingredient_rows_per_recipe' => $ingredientRowsPerRecipe,
         'ingredient_explain_before' => $ingredientExplainBefore,
         'ingredient_explain_after' => $ingredientExplainAfter,

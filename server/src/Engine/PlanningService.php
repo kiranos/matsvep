@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Matsvep\Engine;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -23,9 +24,10 @@ final class PlanningService
         private readonly EngineConfig $config,
         private readonly RecipeReader $recipes,
         private readonly HouseholdRecipeManager $householdRecipes,
-        private readonly ?DateTimeImmutable $now = null
+        private readonly ?DateTimeImmutable $now = null,
+        ?Closure $planningObserver = null
     ) {
-        $this->manager = new PlanManager($db, $config, null, $now);
+        $this->manager = new PlanManager($db, $config, $planningObserver, $now);
         $this->window = new PlanningWindow($now);
     }
 
