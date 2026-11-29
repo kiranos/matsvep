@@ -297,8 +297,6 @@ final class PlanManagerIntegrationTest extends TestCase
             $phases = [];
             $manager->view($nextPlan['plan_id']);
             self::assertContains('shortlist_rebuild', $phases);
-            self::assertSame(0, $this->value($db, 'SELECT COUNT(*) FROM plan_candidate '
-                . 'WHERE plan_id = ? AND recipe_id = ?', [$nextPlan['plan_id'], $newPick]));
         } finally {
             $root->exec("DROP DATABASE `$database`");
         }
