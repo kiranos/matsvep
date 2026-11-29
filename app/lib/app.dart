@@ -10,12 +10,7 @@ class MatsvepApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
-      locale: localeOverride,
-      localeResolutionCallback: (deviceLocale, supportedLocales) {
-        return deviceLocale?.languageCode == 'en'
-            ? const Locale('en')
-            : const Locale('sv');
-      },
+      locale: localeOverride ?? const Locale('sv'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),

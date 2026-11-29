@@ -601,7 +601,7 @@ Windows + Android apps (Flutter)
 
 Admin pages (review queues, feature corrections, config, metrics, debug views) are server-rendered PHP behind admin login.
 
-**Clients:** one Flutter codebase builds native apps for Windows (desktop) and Android. Flutter is the chosen framework; the alternatives below apply only if a blocker appears.
+**Clients:** one Flutter codebase builds native apps for Windows (desktop) and Android. Flutter is the chosen framework; the alternatives below apply only if a blocker appears. Riverpod holds shared asynchronous app state, and Drift/SQLite holds the offline recipe and plan cache and durable write outbox. A hand-written typed API client adds operations only from `api/openapi.yaml`, with contract tests for each operation. The API origin is a build-time HTTPS setting defaulting to `https://backend.geeklove.se`; Android cleartext traffic is disabled. The Flutter SDK version is pinned in CI, which publishes unsigned Windows and Android debug builds on every pull request.
 
 - **Auth:** short-lived opaque access and rotating refresh tokens per device, stored only as hashes. Lifetimes come from `engine_config`.
 - **Offline:** each app caches the current week's chosen dinners with full recipes. Day-after answers and ratings are queued and sent when online.
