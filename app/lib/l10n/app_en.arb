@@ -1,0 +1,10 @@
+{
+  "@@locale": "en",
+  "appTitle": "Matsvep",
+  "weekTab": "Week",
+  "searchTab": "Search",
+  "wishlistTab": "Wishlist",
+  "settingsTab": "Settings",
+  "foundationTitle": "Your dinner week",
+  "foundationBody": "Sign in to start planning dinners."
+}

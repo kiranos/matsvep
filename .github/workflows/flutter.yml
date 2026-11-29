@@ -1,0 +1,74 @@
+name: Flutter
+
+on:
+  pull_request:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Generate native platform files
+        working-directory: app
+        run: |
+          flutter create --project-name matsvep --platforms=android,windows .
+          dart tool/configure_android.dart
+      - name: Install and localise
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter gen-l10n
+      - name: Analyze
+        working-directory: app
+        run: flutter analyze
+      - name: Test
+        working-directory: app
+        run: flutter test
+      - name: Build Android debug APK
+        working-directory: app
+        run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matsvep-android-debug
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Generate native platform files
+        working-directory: app
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --project-name matsvep --platforms=android,windows .
+          dart tool/configure_android.dart
+      - name: Install and localise
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter gen-l10n
+      - name: Build Windows debug app
+        working-directory: app
+        run: flutter build windows --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matsvep-windows-debug
+          path: app/build/windows/x64/runner/Debug/
+          if-no-files-found: error
+          retention-days: 14
