@@ -98,8 +98,10 @@ final class PersonaSimulationIntegrationTest extends TestCase
                 /** @var array<string, list<array{mismatch: string, change_category: string}>> $causes */
                 $causes = $report['deck_rebuild_causes'];
                 foreach (['engine', 'random', 'favourites_only'] as $policy) {
-                    self::assertCount($phases[$policy]['deck']['shortlist_rebuild']['count'] ?? 0,
-                        $causes[$policy] ?? []);
+                    self::assertCount(
+                        $phases[$policy]['deck']['shortlist_rebuild']['count'] ?? 0,
+                        $causes[$policy] ?? []
+                    );
                     foreach ($causes[$policy] ?? [] as $cause) {
                         self::assertContains($cause['mismatch'], ['filter', 'config',
                             'filter_and_config', 'missing_shortlist', 'none']);
