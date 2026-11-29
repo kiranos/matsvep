@@ -274,6 +274,29 @@ final class PlanManagerIntegrationTest extends TestCase
             } catch (\InvalidArgumentException $error) {
                 self::assertSame('Recipe does not pass planning filters.', $error->getMessage());
             }
+            $db->prepare('INSERT INTO carryover (household_id, recipe_id, from_slot_id, target_week, target_part) '
+                . 'VALUES (?, ?, ?, ?, ?)')->execute([$householdId, $newPick, $cookedSlot, '2026-11-29', 1]);
+            $phases = [];
+            $manager->view($nextPlan['plan_id']);
+            self::assertContains('shortlist_rebuild', $phases);
+            self::assertSame(1, $this->value($db, 'SELECT COUNT(*) FROM plan_candidate '
+                . 'WHERE plan_id = ? AND recipe_id = ?', [$nextPlan['plan_id'], $newPick]));
+            $beforeFilter = $this->value($db, 'SELECT filter_version FROM household');
+            $beforeState = $this->value($db, 'SELECT state_version FROM household');
+            $manager->choose($nextPlan['plan_id'], $nextPlan['version'], $nextWeek[0], $newPick);
+            self::assertSame(1, $this->value($db, "SELECT COUNT(*) FROM carryover WHERE status = 'placed'"));
+            self::assertSame($beforeFilter, $this->value($db, 'SELECT filter_version FROM household'));
+            self::assertSame($beforeState + 1, $this->value($db, 'SELECT state_version FROM household'));
+            $phases = [];
+            $manager->view($nextPlan['plan_id']);
+            self::assertContains('shortlist_reuse', $phases);
+            self::assertNotContains('shortlist_rebuild', $phases);
+            $db->prepare("UPDATE carryover SET status = 'expired' WHERE household_id = ? AND recipe_id = ?")
+                ->execute([$householdId, $newPick]);
+            self::assertSame($beforeFilter + 1, $this->value($db, 'SELECT filter_version FROM household'));
+            $phases = [];
+            $manager->view($nextPlan['plan_id']);
+            self::assertContains('shortlist_rebuild', $phases);
         } finally {
             $root->exec("DROP DATABASE `$database`");
         }
@@ -304,10 +327,11 @@ final class PlanManagerIntegrationTest extends TestCase
         return $values;
     }
 
-    private function value(PDO $db, string $sql): int
+    /** @param list<int|string> $params */
+    private function value(PDO $db, string $sql, array $params = []): int
     {
         $query = $db->prepare($sql);
-        $query->execute();
+        $query->execute($params);
         $value = $query->fetchColumn();
         if (!is_string($value) && !is_int($value)) {
             throw new RuntimeException('Invalid test scalar.');

@@ -1,0 +1,3 @@
+# Carry-over placement reuses the shortlist
+
+The target plan includes carry-overs in both `pending` and `placed` states. Placement changes the app's pending list, but does not change the recipes available to the plan. The carry-over update trigger therefore advances `state_version` without advancing `filter_version` for `pending` to `placed` or the reverse. A changed recipe or target, or a transition into or out of the included states, still advances `filter_version` and rebuilds the shortlist. This replaces the trigger in migration 030 through a new migration because production has applied it.

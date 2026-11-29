@@ -90,10 +90,26 @@ final class PersonaSimulationIntegrationTest extends TestCase
                 self::assertIsArray($report['personas']);
                 self::assertIsArray($report['personas']['husman_family']);
                 self::assertIsArray($report['shortlist_phases']);
+                self::assertIsArray($report['deck_rebuild_causes']);
                 /** @var array<string, array<string, array<string, array{count: int, mean: float, p95: float}>>> $phases */
                 $phases = $report['shortlist_phases'];
                 self::assertGreaterThan(0, $phases['engine']['plan']['shortlist_rebuild']['count']);
                 self::assertGreaterThan(0, $phases['engine']['deck']['shortlist_reuse']['count']);
+                /** @var array<string, list<array{mismatch: string, change_category: string}>> $causes */
+                $causes = $report['deck_rebuild_causes'];
+                foreach (['engine', 'random', 'favourites_only'] as $policy) {
+                    self::assertCount(
+                        $phases[$policy]['deck']['shortlist_rebuild']['count'] ?? 0,
+                        $causes[$policy] ?? []
+                    );
+                    foreach ($causes[$policy] ?? [] as $cause) {
+                        self::assertContains($cause['mismatch'], ['filter', 'config',
+                            'filter_and_config', 'missing_shortlist', 'none']);
+                        self::assertContains($cause['change_category'], ['cooked_unconfirmed_recency',
+                            'carry_over', 'setting_or_day_profile', 'block_or_remove',
+                            'hidden_rating', 'config_change', 'none', 'other']);
+                    }
+                }
                 $phaseCounts[] = [
                     $phases['engine']['plan']['shortlist_rebuild']['count'],
                     $phases['engine']['deck']['shortlist_reuse']['count'],
