@@ -4,3 +4,4 @@ output-localization-file: app_localizations.dart
 output-class: AppLocalizations
 synthetic-package: false
 nullable-getter: false
+header: '// ignore_for_file: deprecated_member_use'
