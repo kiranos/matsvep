@@ -2,29 +2,69 @@ name: Flutter
 
 on:
   pull_request:
-
-permissions:
-  contents: write
+    paths:
+      - 'app/**'
+      - 'api/openapi.yaml'
+      - '.github/workflows/flutter.yml'
 
 jobs:
-  generate_native:
-    if: github.head_ref == 'feature/flutter-foundation'
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          ref: feature/flutter-foundation
+          distribution: temurin
+          java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.50.1'
           cache: true
-      - name: Generate and commit native platform files
+      - name: Install and localise
         working-directory: app
         run: |
-          flutter create --org se.geeklove --project-name matsvep --platforms=android,windows .
-          git add -f android windows
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Add native Flutter platform projects"
-          git push origin HEAD:feature/flutter-foundation
+          flutter pub get
+          flutter gen-l10n
+      - name: Analyze
+        working-directory: app
+        run: flutter analyze
+      - name: Test
+        working-directory: app
+        run: flutter test
+      - name: Build Android debug APK
+        working-directory: app
+        run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matsvep-android-debug
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Enable Windows desktop
+        working-directory: app
+        run: flutter config --enable-windows-desktop
+      - name: Install and localise
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter gen-l10n
+      - name: Build Windows debug app
+        working-directory: app
+        run: flutter build windows --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matsvep-windows-debug
+          path: app/build/windows/x64/runner/Debug/
+          if-no-files-found: error
+          retention-days: 14

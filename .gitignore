@@ -13,6 +13,4 @@ app/.dart_tool/
 app/.flutter-plugins-dependencies
 app/.metadata
 app/build/
-app/android/
-app/windows/
 app/lib/l10n/app_localizations*.dart
