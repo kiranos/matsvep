@@ -1,0 +1,10 @@
+{
+  "@@locale": "sv",
+  "appTitle": "Matsvep",
+  "weekTab": "Vecka",
+  "searchTab": "Sök",
+  "wishlistTab": "Önskelista",
+  "settingsTab": "Inställningar",
+  "foundationTitle": "Din middagsvecka",
+  "foundationBody": "Logga in för att börja planera middagar."
+}

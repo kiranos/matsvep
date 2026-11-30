@@ -9,3 +9,8 @@ server/tests/fixtures/koket/local/
 server/pilot-report.txt
 server/var/
 server/config/admin-allowlist.conf
+app/.dart_tool/
+app/.flutter-plugins-dependencies
+app/.metadata
+app/build/
+app/lib/l10n/app_localizations*.dart
